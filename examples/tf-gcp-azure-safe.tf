@@ -28,7 +28,7 @@ resource "azurerm_storage_account" "app" {
   name                            = "exampleappstorage"
   enable_https_traffic_only       = true
   allow_nested_items_to_be_public = false
-  min_tls_version                 = "TLS1_2"
+  min_tls_version                 = "TLS1_3"
 }
 
 resource "azurerm_storage_container" "data" {

@@ -1,4 +1,4 @@
-"""Render audit reports as text, JSON, or SARIF 2.1.0."""
+"""Render audit reports as text, JSON, or SARIF 2.1.0 (with actionable SARIF fixes)."""
 
 from __future__ import annotations
 
@@ -58,31 +58,57 @@ def to_sarif(rep: dict[str, Any]) -> dict[str, Any]:
     rules = []
     for rid, meta in RULES.items():
         clean_name = "".join(ch for ch in meta["title"].title() if ch.isalnum())
-        rules.append(
-            {
-                "id": rid,
-                "name": clean_name or rid,
-                "shortDescription": {"text": meta["title"]},
-                "fullDescription": {"text": meta["help"]},
-                "help": {"text": meta["help"]},
-                "defaultConfiguration": {"level": _SARIF_LEVEL.get(meta["severity"], "warning")},
-            }
-        )
+        rule_obj: dict[str, Any] = {
+            "id": rid,
+            "name": clean_name or rid,
+            "shortDescription": {"text": meta["title"]},
+            "fullDescription": {"text": meta["help"]},
+            "help": {"text": meta["help"]},
+            "defaultConfiguration": {"level": _SARIF_LEVEL.get(meta["severity"], "warning")},
+        }
+        tags = [meta["category"]]
+        if meta.get("standards"):
+            tags.extend(meta["standards"])
+        rule_obj["properties"] = {"tags": tags}
+        rules.append(rule_obj)
+
     index = {rid: i for i, rid in enumerate(RULES)}
     results = []
     for f in rep["findings"]:
-        phys: dict[str, Any] = {"artifactLocation": {"uri": f["path"] or "."}}
+        uri = f["path"] or "."
+        phys: dict[str, Any] = {"artifactLocation": {"uri": uri}}
         if f.get("line"):
             phys["region"] = {"startLine": f["line"]}
-        results.append(
-            {
-                "ruleId": f["rule_id"],
-                "ruleIndex": index.get(f["rule_id"], 0),
-                "level": _SARIF_LEVEL.get(f["severity"], "warning"),
-                "message": {"text": f["message"]},
-                "locations": [{"physicalLocation": phys}],
-            }
-        )
+        res_obj: dict[str, Any] = {
+            "ruleId": f["rule_id"],
+            "ruleIndex": index.get(f["rule_id"], 0),
+            "level": _SARIF_LEVEL.get(f["severity"], "warning"),
+            "message": {"text": f["message"]},
+            "locations": [{"physicalLocation": phys}],
+        }
+        fix = f.get("fix")
+        if isinstance(fix, dict) and fix.get("start_line") and fix.get("replacement") is not None:
+            res_obj["fixes"] = [
+                {
+                    "description": {"text": str(fix.get("description") or "Apply recommended security fix")},
+                    "artifactChanges": [
+                        {
+                            "artifactLocation": {"uri": uri},
+                            "replacements": [
+                                {
+                                    "deletedRegion": {
+                                        "startLine": int(fix["start_line"]),
+                                        "endLine": int(fix.get("end_line") or fix["start_line"]),
+                                    },
+                                    "insertedContent": {"text": str(fix["replacement"])},
+                                }
+                            ],
+                        }
+                    ],
+                }
+            ]
+        results.append(res_obj)
+
     return {
         "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
         "version": "2.1.0",

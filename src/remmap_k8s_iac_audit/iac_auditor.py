@@ -698,6 +698,682 @@ def _check_iac008(block: HclBlock, res_type: str, path: str, findings: list[Find
             )
 
 
+
+from .pqc_checks import (
+    QUANTUM_VULNERABLE_AWS_KMS_SPECS,
+    QUANTUM_VULNERABLE_GCP_KMS_ALGORITHMS,
+    is_pqc_vulnerable_tls_policy,
+)
+
+
+def _check_iac009(block: HclBlock, res_type: str, path: str, findings: list[Finding]) -> None:
+    """IAC009: EC2 instance or Launch Template missing IMDSv2 requirement."""
+    if res_type not in ("aws_instance", "aws_launch_template"):
+        return
+    res = block.display_name
+    mo_blocks = block.get_blocks("metadata_options")
+    if not mo_blocks:
+        findings.append(
+            Finding(
+                rule_id="IAC009",
+                severity="error",
+                message=f"{res_type} does not configure metadata_options with http_tokens = \"required\" (IMDSv2).",
+                path=path,
+                line=block.line,
+                resource=res,
+            )
+        )
+        return
+    for mo in mo_blocks:
+        tokens = mo.get_attr("http_tokens")
+        if tokens is None or str(unwrap_value(tokens.value) or "").strip().lower() != "required":
+            findings.append(
+                Finding(
+                    rule_id="IAC009",
+                    severity="error",
+                    message=f"{res_type} metadata_options does not enforce http_tokens = \"required\" (IMDSv2).",
+                    path=path,
+                    line=tokens.line if tokens else mo.line,
+                    resource=res,
+                )
+            )
+
+
+def _check_iac010(block: HclBlock, res_type: str, path: str, findings: list[Finding]) -> None:
+    """IAC010: Public RDS or EBS snapshot."""
+    res = block.display_name
+    if res_type in ("aws_db_snapshot_attribute", "aws_db_cluster_snapshot_attribute"):
+        vals = block.get_attr("values_to_add")
+        if vals and any(v.strip().lower() == "all" for v in _as_str_list(vals.value)):
+            findings.append(
+                Finding(
+                    rule_id="IAC010",
+                    severity="error",
+                    message=f"{res_type} shares database snapshot publicly ('all').",
+                    path=path,
+                    line=vals.line,
+                    resource=res,
+                )
+            )
+    elif res_type == "aws_snapshot_create_volume_permission":
+        grp = block.get_attr("group") or block.get_attr("account_id")
+        if grp and str(unwrap_value(grp.value) or "").strip().lower() == "all":
+            findings.append(
+                Finding(
+                    rule_id="IAC010",
+                    severity="error",
+                    message="EBS snapshot create-volume permission is shared publicly ('all').",
+                    path=path,
+                    line=grp.line,
+                    resource=res,
+                )
+            )
+
+
+def _check_iac011_and_pqc003(block: HclBlock, res_type: str, path: str, findings: list[Finding]) -> None:
+    """IAC011: KMS automatic key rotation; PQC003: Asymmetric RSA-2048/P-256 KMS keys."""
+    res = block.display_name
+    if res_type == "aws_kms_key":
+        spec_attr = block.get_attr("customer_master_key_spec") or block.get_attr("key_spec")
+        spec_val = str(unwrap_value(spec_attr.value) or "SYMMETRIC_DEFAULT").strip().upper() if spec_attr else "SYMMETRIC_DEFAULT"
+        if spec_val in QUANTUM_VULNERABLE_AWS_KMS_SPECS:
+            findings.append(
+                Finding(
+                    rule_id="PQC003",
+                    severity="warning",
+                    message=f"AWS KMS key uses quantum-vulnerable spec '{spec_val}' below CNSA 2.0 / NIST FIPS 203-204 guidance.",
+                    path=path,
+                    line=spec_attr.line if spec_attr else block.line,
+                    resource=res,
+                )
+            )
+        if spec_val == "SYMMETRIC_DEFAULT":
+            rot = block.get_attr("enable_key_rotation")
+            if rot is None or unwrap_value(rot.value) is not True:
+                findings.append(
+                    Finding(
+                        rule_id="IAC011",
+                        severity="warning",
+                        message="AWS KMS symmetric key does not enable automatic key rotation (enable_key_rotation = true).",
+                        path=path,
+                        line=rot.line if rot else block.line,
+                        resource=res,
+                    )
+                )
+
+    elif res_type == "google_kms_crypto_key":
+        rot = block.get_attr("rotation_period")
+        if rot is None or not str(unwrap_value(rot.value) or "").strip():
+            findings.append(
+                Finding(
+                    rule_id="IAC011",
+                    severity="warning",
+                    message="GCP KMS crypto key does not configure rotation_period.",
+                    path=path,
+                    line=block.line,
+                    resource=res,
+                )
+            )
+        for vt in block.get_blocks("version_template"):
+            alg = vt.get_attr("algorithm")
+            if alg:
+                alg_val = str(unwrap_value(alg.value) or "").strip().upper()
+                if alg_val in QUANTUM_VULNERABLE_GCP_KMS_ALGORITHMS:
+                    findings.append(
+                        Finding(
+                            rule_id="PQC003",
+                            severity="warning",
+                            message=f"GCP KMS key uses quantum-vulnerable algorithm '{alg_val}' (NIST FIPS 203-204 / CNSA 2.0).",
+                            path=path,
+                            line=alg.line,
+                            resource=res,
+                        )
+                    )
+
+    elif res_type == "azurerm_key_vault_key":
+        kt = block.get_attr("key_type")
+        ks = block.get_attr("key_size")
+        curve = block.get_attr("curve")
+        kt_val = str(unwrap_value(kt.value) or "").strip().upper() if kt else ""
+        ks_val = unwrap_value(ks.value) if ks else None
+        curve_val = str(unwrap_value(curve.value) or "").strip().upper() if curve else ""
+        if (kt_val in ("RSA", "RSA-HSM") and isinstance(ks_val, int) and ks_val <= 2048) or curve_val in ("P-256", "P-256K"):
+            findings.append(
+                Finding(
+                    rule_id="PQC003",
+                    severity="warning",
+                    message=f"Azure Key Vault key uses quantum-vulnerable parameters ({kt_val} {ks_val or curve_val}) below CNSA 2.0 guidance.",
+                    path=path,
+                    line=(ks or curve or kt or block).line,
+                    resource=res,
+                )
+            )
+        if not block.get_blocks("rotation_policy"):
+            findings.append(
+                Finding(
+                    rule_id="IAC011",
+                    severity="warning",
+                    message="Azure Key Vault key does not define a rotation_policy block.",
+                    path=path,
+                    line=block.line,
+                    resource=res,
+                )
+            )
+
+
+def _check_iac014(block: HclBlock, res_type: str, path: str, findings: list[Finding]) -> None:
+    """IAC014: Unencrypted EBS volume or EC2 block device (missing encrypted = true)."""
+    res = block.display_name
+    if res_type == "aws_ebs_volume":
+        enc = block.get_attr("encrypted")
+        if enc is None:
+            findings.append(
+                Finding(
+                    rule_id="IAC014",
+                    severity="error",
+                    message="aws_ebs_volume does not explicitly set encrypted = true.",
+                    path=path,
+                    line=block.line,
+                    resource=res,
+                )
+            )
+    elif res_type == "aws_instance":
+        for bd_name in ("root_block_device", "ebs_block_device"):
+            for bd in block.get_blocks(bd_name):
+                enc = bd.get_attr("encrypted")
+                if enc is None:
+                    findings.append(
+                        Finding(
+                            rule_id="IAC014",
+                            severity="error",
+                            message=f"aws_instance {bd_name} does not explicitly set encrypted = true.",
+                            path=path,
+                            line=bd.line,
+                            resource=res,
+                        )
+                    )
+
+
+def _check_iac015(block: HclBlock, res_type: str, path: str, findings: list[Finding]) -> None:
+    """IAC015: Subnet auto-assigns public IPs or default Security Group allows traffic."""
+    res = block.display_name
+    if res_type == "aws_subnet":
+        mp = block.get_attr("map_public_ip_on_launch")
+        if mp and unwrap_value(mp.value) is True:
+            findings.append(
+                Finding(
+                    rule_id="IAC015",
+                    severity="warning",
+                    message="aws_subnet enables map_public_ip_on_launch = true.",
+                    path=path,
+                    line=mp.line,
+                    resource=res,
+                )
+            )
+    elif res_type == "aws_default_security_group":
+        if block.get_blocks("ingress") or block.get_blocks("egress"):
+            findings.append(
+                Finding(
+                    rule_id="IAC015",
+                    severity="warning",
+                    message="aws_default_security_group defines ingress or egress rules; default security groups should restrict all traffic.",
+                    path=path,
+                    line=block.line,
+                    resource=res,
+                )
+            )
+
+
+def _check_iac016(block: HclBlock, res_type: str, path: str, findings: list[Finding]) -> None:
+    """IAC016: RDS backup retention disabled or deletion protection disabled."""
+    if res_type not in ("aws_db_instance", "aws_rds_cluster"):
+        return
+    res = block.display_name
+    brp = block.get_attr("backup_retention_period")
+    if brp is not None and unwrap_value(brp.value) == 0:
+        findings.append(
+            Finding(
+                rule_id="IAC016",
+                severity="warning",
+                message=f"{res_type} disables automated backups (backup_retention_period = 0).",
+                path=path,
+                line=brp.line,
+                resource=res,
+            )
+        )
+    dp = block.get_attr("deletion_protection")
+    if dp is not None and unwrap_value(dp.value) is False:
+        findings.append(
+            Finding(
+                rule_id="IAC016",
+                severity="warning",
+                message=f"{res_type} explicitly disables deletion_protection.",
+                path=path,
+                line=dp.line,
+                resource=res,
+            )
+        )
+
+
+def _check_iac017(block: HclBlock, res_type: str, path: str, findings: list[Finding]) -> None:
+    """IAC017: CloudTrail multi-region, logging, or log validation disabled."""
+    if res_type != "aws_cloudtrail":
+        return
+    res = block.display_name
+    for attr_name, desc in (
+        ("is_multi_region_trail", "is_multi_region_trail = true"),
+        ("enable_log_file_validation", "enable_log_file_validation = true"),
+    ):
+        a = block.get_attr(attr_name)
+        if a is None or unwrap_value(a.value) is not True:
+            findings.append(
+                Finding(
+                    rule_id="IAC017",
+                    severity="error",
+                    message=f"aws_cloudtrail does not enforce {desc}.",
+                    path=path,
+                    line=a.line if a else block.line,
+                    resource=res,
+                )
+            )
+    en = block.get_attr("enable_logging")
+    if en is not None and unwrap_value(en.value) is False:
+        findings.append(
+            Finding(
+                rule_id="IAC017",
+                severity="error",
+                message="aws_cloudtrail disables logging (enable_logging = false).",
+                path=path,
+                line=en.line,
+                resource=res,
+            )
+        )
+
+
+def _check_iac018(block: HclBlock, res_type: str, path: str, findings: list[Finding]) -> None:
+    """IAC018: CloudWatch Log Group, SNS topic, or SQS queue missing KMS encryption."""
+    res = block.display_name
+    if res_type == "aws_cloudwatch_log_group":
+        if block.get_attr("kms_key_id") is None:
+            findings.append(
+                Finding(
+                    rule_id="IAC018",
+                    severity="warning",
+                    message="aws_cloudwatch_log_group is missing kms_key_id for KMS encryption at rest.",
+                    path=path,
+                    line=block.line,
+                    resource=res,
+                )
+            )
+    elif res_type == "aws_sns_topic":
+        if block.get_attr("kms_master_key_id") is None:
+            findings.append(
+                Finding(
+                    rule_id="IAC018",
+                    severity="warning",
+                    message="aws_sns_topic is missing kms_master_key_id for KMS encryption at rest.",
+                    path=path,
+                    line=block.line,
+                    resource=res,
+                )
+            )
+    elif res_type == "aws_sqs_queue":
+        kms = block.get_attr("kms_master_key_id")
+        sse = block.get_attr("sqs_managed_sse_enabled")
+        if kms is None and not (sse and unwrap_value(sse.value) is True):
+            findings.append(
+                Finding(
+                    rule_id="IAC018",
+                    severity="warning",
+                    message="aws_sqs_queue is missing kms_master_key_id (or sqs_managed_sse_enabled = true).",
+                    path=path,
+                    line=block.line,
+                    resource=res,
+                )
+            )
+
+
+def _check_iac019(block: HclBlock, res_type: str, path: str, findings: list[Finding]) -> None:
+    """IAC019: Lambda Function URL or API Gateway without authentication."""
+    res = block.display_name
+    if res_type == "aws_lambda_function_url":
+        auth = block.get_attr("authorization_type")
+        if auth and str(unwrap_value(auth.value) or "").strip().upper() == "NONE":
+            findings.append(
+                Finding(
+                    rule_id="IAC019",
+                    severity="error",
+                    message="aws_lambda_function_url allows unauthenticated invocation (authorization_type = \"NONE\").",
+                    path=path,
+                    line=auth.line,
+                    resource=res,
+                )
+            )
+    elif res_type == "aws_api_gateway_method":
+        auth = block.get_attr("authorization")
+        method = block.get_attr("http_method")
+        m_val = str(unwrap_value(method.value) or "").strip().upper() if method else ""
+        if auth and str(unwrap_value(auth.value) or "").strip().upper() == "NONE" and m_val != "OPTIONS":
+            findings.append(
+                Finding(
+                    rule_id="IAC019",
+                    severity="error",
+                    message=f"aws_api_gateway_method ({m_val or 'ANY'}) allows unauthenticated access (authorization = \"NONE\").",
+                    path=path,
+                    line=auth.line,
+                    resource=res,
+                )
+            )
+
+
+def _check_iac020(block: HclBlock, res_type: str, path: str, findings: list[Finding]) -> None:
+    """IAC020: ECR repository mutable image tags or scan_on_push disabled."""
+    if res_type != "aws_ecr_repository":
+        return
+    res = block.display_name
+    mut = block.get_attr("image_tag_mutability")
+    if mut is None or str(unwrap_value(mut.value) or "").strip().upper() != "IMMUTABLE":
+        findings.append(
+            Finding(
+                rule_id="IAC020",
+                severity="warning",
+                message="aws_ecr_repository does not enforce image_tag_mutability = \"IMMUTABLE\".",
+                path=path,
+                line=mut.line if mut else block.line,
+                resource=res,
+            )
+        )
+    scan_blocks = block.get_blocks("image_scanning_configuration")
+    if not scan_blocks or not any(
+        sb.get_attr("scan_on_push") and unwrap_value(sb.get_attr("scan_on_push").value) is True
+        for sb in scan_blocks
+    ):
+        findings.append(
+            Finding(
+                rule_id="IAC020",
+                severity="warning",
+                message="aws_ecr_repository does not enable image_scanning_configuration.scan_on_push = true.",
+                path=path,
+                line=scan_blocks[0].line if scan_blocks else block.line,
+                resource=res,
+            )
+        )
+
+
+def _check_iac021(block: HclBlock, res_type: str, path: str, findings: list[Finding]) -> None:
+    """IAC021: IAM role trust policy allows wildcard Principal without Condition."""
+    if res_type != "aws_iam_role":
+        return
+    arp = block.get_attr("assume_role_policy")
+    if not arp:
+        return
+    policy = extract_json_policy(arp.value)
+    if not isinstance(policy, dict):
+        return
+    stmts = policy.get("Statement")
+    if isinstance(stmts, dict):
+        stmts = [stmts]
+    if not isinstance(stmts, list):
+        return
+    for st in stmts:
+        if not isinstance(st, dict):
+            continue
+        if str(st.get("Effect") or "Allow").lower() != "allow":
+            continue
+        if st.get("Condition"):
+            continue
+        principal = st.get("Principal")
+        is_wild = False
+        if principal == "*":
+            is_wild = True
+        elif isinstance(principal, dict):
+            for pv in principal.values():
+                if pv == "*" or (isinstance(pv, list) and "*" in pv):
+                    is_wild = True
+        if is_wild:
+            findings.append(
+                Finding(
+                    rule_id="IAC021",
+                    severity="error",
+                    message="IAM role assume_role_policy allows wildcard Principal '*' without a restricting Condition.",
+                    path=path,
+                    line=arp.line,
+                    resource=block.display_name,
+                )
+            )
+
+
+def _check_iac022(block: HclBlock, res_type: str, path: str, findings: list[Finding]) -> None:
+    """IAC022: EKS cluster missing control plane logging or secrets encryption."""
+    if res_type != "aws_eks_cluster":
+        return
+    # Only evaluate full cluster definitions (with name or explicit log/encryption attrs) so minimal vpc_config snippets stay clean
+    logs = block.get_attr("enabled_cluster_log_types")
+    enc = block.get_blocks("encryption_config")
+    has_name = block.get_attr("name") is not None
+    if logs is not None:
+        if not _as_str_list(logs.value):
+            findings.append(
+                Finding(
+                    rule_id="IAC022",
+                    severity="warning",
+                    message="EKS cluster enabled_cluster_log_types is empty; enable control plane audit/api logging.",
+                    path=path,
+                    line=logs.line,
+                    resource=block.display_name,
+                )
+            )
+    elif has_name:
+        findings.append(
+            Finding(
+                rule_id="IAC022",
+                severity="warning",
+                message="EKS cluster does not configure enabled_cluster_log_types for control plane logging.",
+                path=path,
+                line=block.line,
+                resource=block.display_name,
+            )
+        )
+    if has_name and not enc:
+        findings.append(
+            Finding(
+                rule_id="IAC022",
+                severity="warning",
+                message="EKS cluster does not configure encryption_config for Kubernetes secrets.",
+                path=path,
+                line=block.line,
+                resource=block.display_name,
+            )
+        )
+
+
+def _check_iac023(block: HclBlock, path: str, findings: list[Finding]) -> None:
+    """IAC023: Terraform S3 backend missing encrypt = true."""
+    if block.block_type != "terraform":
+        return
+    for be in block.get_blocks("backend"):
+        if be.labels and be.labels[0] == "s3":
+            enc = be.get_attr("encrypt")
+            if enc is None or unwrap_value(enc.value) is not True:
+                findings.append(
+                    Finding(
+                        rule_id="IAC023",
+                        severity="warning",
+                        message="Terraform S3 backend does not set encrypt = true for state file encryption.",
+                        path=path,
+                        line=enc.line if enc else be.line,
+                        resource="terraform.backend.s3",
+                    )
+                )
+
+
+def _check_iac024(block: HclBlock, res_type: str, path: str, findings: list[Finding]) -> None:
+    """IAC024: CloudFront distribution permits plaintext HTTP."""
+    if res_type != "aws_cloudfront_distribution":
+        return
+    res = block.display_name
+    for cb_name in ("default_cache_behavior", "ordered_cache_behavior"):
+        for cb in block.get_blocks(cb_name):
+            vpp = cb.get_attr("viewer_protocol_policy")
+            if vpp and str(unwrap_value(vpp.value) or "").strip().lower() == "allow-all":
+                findings.append(
+                    Finding(
+                        rule_id="IAC024",
+                        severity="error",
+                        message=f"CloudFront {cb_name} sets viewer_protocol_policy = \"allow-all\" (permits plaintext HTTP).",
+                        path=path,
+                        line=vpp.line,
+                        resource=res,
+                    )
+                )
+    for orig in block.get_blocks("origin"):
+        for coc in orig.get_blocks("custom_origin_config"):
+            opp = coc.get_attr("origin_protocol_policy")
+            if opp and str(unwrap_value(opp.value) or "").strip().lower() == "http-only":
+                findings.append(
+                    Finding(
+                        rule_id="IAC024",
+                        severity="error",
+                        message="CloudFront origin sets origin_protocol_policy = \"http-only\" (unencrypted origin traffic).",
+                        path=path,
+                        line=opp.line,
+                        resource=res,
+                    )
+                )
+
+
+def _check_pqc_hcl(block: HclBlock, res_type: str, path: str, findings: list[Finding]) -> None:
+    """PQC001 (pre-TLS-1.3 policies) and PQC004 (tls_private_key RSA-2048/P-256) on HCL resources."""
+    res = block.display_name
+    if res_type == "tls_private_key":
+        alg = block.get_attr("algorithm")
+        alg_val = str(unwrap_value(alg.value) or "").strip().upper() if alg else ""
+        if alg_val == "RSA":
+            bits = block.get_attr("rsa_bits")
+            bits_val = unwrap_value(bits.value) if bits else 2048
+            if isinstance(bits_val, int) and bits_val <= 2048:
+                findings.append(
+                    Finding(
+                        rule_id="PQC004",
+                        severity="info",
+                        message=f"tls_private_key generates classical RSA-{bits_val} key (NIST FIPS 204 / CNSA 2.0).",
+                        path=path,
+                        line=(bits or alg or block).line,
+                        resource=res,
+                    )
+                )
+        elif alg_val == "ECDSA":
+            curve = block.get_attr("ecdsa_curve")
+            curve_val = str(unwrap_value(curve.value) or "P224").strip().upper() if curve else "P224"
+            if curve_val in ("P224", "P256"):
+                findings.append(
+                    Finding(
+                        rule_id="PQC004",
+                        severity="info",
+                        message=f"tls_private_key generates classical ECDSA {curve_val} key below CNSA 2.0 guidance (NIST FIPS 204).",
+                        path=path,
+                        line=(curve or alg or block).line,
+                        resource=res,
+                    )
+                )
+
+    def _walk_tls(b: HclBlock) -> None:
+        for attr in b.attributes.values():
+            if attr.name in WEAK_TLS_ATTRS or attr.name == "minimum_protocol_version":
+                val = unwrap_value(attr.value)
+                if isinstance(val, str) and not _WEAK_TLS_RE.search(val) and is_pqc_vulnerable_tls_policy(val):
+                    findings.append(
+                        Finding(
+                            rule_id="PQC001",
+                            severity="info",
+                            message=f"TLS policy {attr.name} = '{val}' does not enforce TLS 1.3 minimum / post-quantum readiness (NIST FIPS 203 / CNSA 2.0).",
+                            path=path,
+                            line=attr.line,
+                            resource=res,
+                        )
+                    )
+        for sub in b.blocks:
+            _walk_tls(sub)
+
+    _walk_tls(block)
+
+
+def _check_s3_cross_resource(hcl_file: HclFile, path: str, findings: list[Finding]) -> None:
+    """IAC012 (missing S3 Public Access Block) and IAC013 (missing S3 encryption / disabled versioning)."""
+    s3_buckets: list[HclBlock] = []
+    pab_targets: set[str] = set()
+    sse_targets: set[str] = set()
+
+    for block in hcl_file.blocks:
+        if block.block_type != "resource" or not block.labels:
+            continue
+        rt = block.labels[0]
+        if rt == "aws_s3_bucket":
+            s3_buckets.append(block)
+            if block.get_blocks("server_side_encryption_configuration"):
+                if len(block.labels) >= 2:
+                    sse_targets.add(block.labels[1])
+                b_attr = block.get_attr("bucket")
+                if b_attr and isinstance(unwrap_value(b_attr.value), str):
+                    sse_targets.add(str(unwrap_value(b_attr.value)))
+        elif rt == "aws_s3_bucket_public_access_block":
+            b_attr = block.get_attr("bucket")
+            if b_attr:
+                raw_b = str(unwrap_value(b_attr.value) or "")
+                pab_targets.add(raw_b)
+                for part in raw_b.split("."):
+                    pab_targets.add(part)
+        elif rt == "aws_s3_bucket_server_side_encryption_configuration":
+            b_attr = block.get_attr("bucket")
+            if b_attr:
+                raw_b = str(unwrap_value(b_attr.value) or "")
+                sse_targets.add(raw_b)
+                for part in raw_b.split("."):
+                    sse_targets.add(part)
+        elif rt == "aws_s3_bucket_versioning":
+            for vc in block.get_blocks("versioning_configuration"):
+                st = vc.get_attr("status")
+                if st and str(unwrap_value(st.value) or "").strip().lower() in ("disabled", "suspended"):
+                    findings.append(
+                        Finding(
+                            rule_id="IAC013",
+                            severity="warning",
+                            message=f"S3 bucket versioning is {unwrap_value(st.value)}.",
+                            path=path,
+                            line=st.line,
+                            resource=block.display_name,
+                        )
+                    )
+
+    for bucket in s3_buckets:
+        b_label = bucket.labels[1] if len(bucket.labels) >= 2 else ""
+        b_name_attr = bucket.get_attr("bucket")
+        b_name = str(unwrap_value(b_name_attr.value) or "") if b_name_attr else ""
+        keys = {k for k in (b_label, b_name, f"aws_s3_bucket.{b_label}.id", f"aws_s3_bucket.{b_label}.bucket") if k}
+        if not (keys & pab_targets):
+            findings.append(
+                Finding(
+                    rule_id="IAC012",
+                    severity="error",
+                    message=f"S3 bucket '{b_label or b_name}' has no companion aws_s3_bucket_public_access_block resource.",
+                    path=path,
+                    line=bucket.line,
+                    resource=bucket.display_name,
+                )
+            )
+        if not (keys & sse_targets):
+            findings.append(
+                Finding(
+                    rule_id="IAC013",
+                    severity="warning",
+                    message=f"S3 bucket '{b_label or b_name}' has no server-side encryption configuration.",
+                    path=path,
+                    line=bucket.line,
+                    resource=bucket.display_name,
+                )
+            )
+
+
 def audit_hcl_file(hcl_file: HclFile, path: str) -> list[Finding]:
     findings: list[Finding] = []
     # Top-level .tfvars attributes (IAC006)
@@ -713,10 +1389,27 @@ def audit_hcl_file(hcl_file: HclFile, path: str) -> list[Finding]:
             _check_iac005(block, res_type, path, findings)
             _check_iac007(block, res_type, path, findings)
             _check_iac008(block, res_type, path, findings)
+            _check_iac009(block, res_type, path, findings)
+            _check_iac010(block, res_type, path, findings)
+            _check_iac011_and_pqc003(block, res_type, path, findings)
+            _check_iac014(block, res_type, path, findings)
+            _check_iac015(block, res_type, path, findings)
+            _check_iac016(block, res_type, path, findings)
+            _check_iac017(block, res_type, path, findings)
+            _check_iac018(block, res_type, path, findings)
+            _check_iac019(block, res_type, path, findings)
+            _check_iac020(block, res_type, path, findings)
+            _check_iac021(block, res_type, path, findings)
+            _check_iac022(block, res_type, path, findings)
+            _check_iac024(block, res_type, path, findings)
+            _check_pqc_hcl(block, res_type, path, findings)
         elif block.block_type == "data":
             _check_iac004(block, res_type, path, findings)
         elif block.block_type == "module":
             _check_iac008(block, "", path, findings)
+        elif block.block_type == "terraform":
+            _check_iac023(block, path, findings)
         _check_iac006_block(block, path, findings)
 
+    _check_s3_cross_resource(hcl_file, path, findings)
     return findings

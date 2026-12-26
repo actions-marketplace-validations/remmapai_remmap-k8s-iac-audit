@@ -14,17 +14,30 @@ from .rules import RULES
 PROTOCOL_VERSION = "2025-03-26"
 SUPPORTED_PROTOCOLS = {"2025-03-26", "2024-11-05"}
 
+VALID_KINDS = (
+    "auto",
+    "k8s",
+    "helm",
+    "helm-template",
+    "terraform",
+    "tfplan",
+    "cloudformation",
+    "kustomize",
+    "dockerfile",
+    "compose",
+)
+
 TOOLS: list[dict[str, Any]] = [
     {
         "name": "audit_config",
-        "description": "Audit raw Kubernetes YAML/JSON, Helm values.yaml, or Terraform HCL content offline and return structured security findings.",
+        "description": "Audit raw Kubernetes, Helm values/templates, Terraform HCL/plan JSON, CloudFormation, Kustomize, Dockerfile, or Docker Compose content offline and return structured security and PQC readiness findings.",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "content": {"type": "string", "description": "Raw configuration file content."},
                 "kind": {
                     "type": "string",
-                    "enum": ["auto", "k8s", "helm", "terraform", "dockerfile", "compose"],
+                    "enum": list(VALID_KINDS),
                     "default": "auto",
                     "description": "Configuration kind (default: auto).",
                 },
@@ -39,14 +52,14 @@ TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "audit_file",
-        "description": "Audit a local Kubernetes, Helm, or Terraform file or directory path offline.",
+        "description": "Audit a local Kubernetes, Helm, Terraform, CloudFormation, Kustomize, Dockerfile, or Docker Compose file or directory path offline.",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "path": {"type": "string", "description": "File or directory path to audit."},
                 "kind": {
                     "type": "string",
-                    "enum": ["auto", "k8s", "helm", "terraform", "dockerfile", "compose"],
+                    "enum": list(VALID_KINDS),
                     "default": "auto",
                 },
             },
@@ -55,7 +68,7 @@ TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "list_rules",
-        "description": "Return all built-in Kubernetes, Helm, and Terraform security rules (K8S000-K8S012, IAC001-IAC008).",
+        "description": "Return all built-in Kubernetes, Helm, Terraform, CloudFormation, Kustomize, Docker, and Post-Quantum Cryptography (PQC) rules.",
         "inputSchema": {"type": "object", "properties": {}},
     },
 ]
@@ -85,8 +98,8 @@ def call_tool(name: str, args: dict[str, Any]) -> tuple[Any, bool]:
         if not isinstance(content, str):
             raise ValueError("content must be a string")
         kind = str(args.get("kind") or "auto")
-        if kind not in ("auto", "k8s", "helm", "terraform"):
-            raise ValueError("kind must be one of auto, k8s, helm, terraform")
+        if kind not in VALID_KINDS:
+            raise ValueError(f"kind must be one of {', '.join(VALID_KINDS)}")
         filename = str(args.get("filename") or "config.yaml")
         detected, findings = audit_text(content, path=filename, kind=kind)
         rep = build_report([{"path": filename, "kind": detected, "findings": len(findings)}], findings, offline=True)
@@ -97,8 +110,8 @@ def call_tool(name: str, args: dict[str, Any]) -> tuple[Any, bool]:
         if not isinstance(path, str) or not path.strip():
             raise ValueError("path must be a non-empty string")
         kind = str(args.get("kind") or "auto")
-        if kind not in ("auto", "k8s", "helm", "terraform"):
-            raise ValueError("kind must be one of auto, k8s, helm, terraform")
+        if kind not in VALID_KINDS:
+            raise ValueError(f"kind must be one of {', '.join(VALID_KINDS)}")
         try:
             rep = audit_paths([path], kind=kind)
             return rep, False

@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "remmap-k8s-iac-audit"
-version = "0.2.1"
-description = "Offline, zero-dependency security auditor for Kubernetes, Helm, Terraform IaC, Dockerfiles, and Docker Compose with SARIF, baselines, GitHub Action, and MCP server."
+version = "0.3.0"
+description = "Offline, zero-dependency security & PQC readiness auditor for Kubernetes, Helm charts, Terraform HCL/plan JSON, CloudFormation, Kustomize, Dockerfiles, and Docker Compose with auto-fix diffs, PR diff mode, SARIF fixes, baselines, GitHub Action, and MCP server."
 readme = "README.md"
 license = { text = "MIT" }
 requires-python = ">=3.10"
@@ -16,9 +16,13 @@ keywords = [
   "k8s",
   "helm",
   "terraform",
+  "cloudformation",
+  "kustomize",
   "iac",
   "security",
   "audit",
+  "pqc",
+  "post-quantum",
   "sarif",
   "mcp",
   "devsecops",

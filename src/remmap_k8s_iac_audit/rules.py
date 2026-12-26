@@ -14,7 +14,7 @@ SEVERITY_RANK: dict[str, int] = {s: i for i, s in enumerate(SEVERITIES)}
 
 INLINE_IGNORE_RE = re.compile(r"#\s*remmap:ignore\s+([A-Za-z0-9_,\s-]+)", re.IGNORECASE)
 
-RULES: dict[str, dict[str, str]] = {
+RULES: dict[str, dict[str, Any]] = {
     "K8S000": {
         "title": "Unparsable or rejected configuration file",
         "severity": "error",
@@ -93,6 +93,66 @@ RULES: dict[str, dict[str, str]] = {
         "category": "kubernetes",
         "help": "Configure spec.tls on Ingress resources and prefer ClusterIP services behind a TLS-terminating Ingress or load balancer instead of NodePort.",
     },
+    "K8S013": {
+        "title": "Missing default-deny NetworkPolicy for namespace workloads",
+        "severity": "warning",
+        "category": "kubernetes",
+        "help": "Define a default-deny NetworkPolicy (podSelector: {}, policyTypes: [Ingress, Egress]) in each namespace running workloads.",
+    },
+    "K8S014": {
+        "title": "Missing or unconfined seccompProfile",
+        "severity": "warning",
+        "category": "kubernetes",
+        "help": "Set securityContext.seccompProfile.type to RuntimeDefault or Localhost to comply with Pod Security Standards (Restricted).",
+    },
+    "K8S015": {
+        "title": "Non-sensitive hostPath volume violates Pod Security Standards",
+        "severity": "warning",
+        "category": "kubernetes",
+        "help": "Avoid hostPath volumes even for non-system paths; use PersistentVolumeClaim, emptyDir, ConfigMap, or CSI volumes instead.",
+    },
+    "K8S016": {
+        "title": "Container binds hostPort on node network interface",
+        "severity": "error",
+        "category": "kubernetes",
+        "help": "Remove container ports[].hostPort bindings and expose workloads via Kubernetes Service and Ingress/Gateway.",
+    },
+    "K8S017": {
+        "title": "High-risk RBAC permission (secrets read, pods/exec, or impersonate)",
+        "severity": "error",
+        "category": "kubernetes",
+        "help": "Avoid granting broad read access to secrets, create on pods/exec or pods/attach, or impersonate/escalate/bind verbs.",
+    },
+    "K8S018": {
+        "title": "Unsafe procMount or non-safe sysctl configured",
+        "severity": "warning",
+        "category": "kubernetes",
+        "help": "Keep securityContext.procMount at Default and restrict sysctls to Kubernetes-approved safe sysctls.",
+    },
+    "K8S019": {
+        "title": "AppArmor unconfined or privileged SELinux type",
+        "severity": "warning",
+        "category": "kubernetes",
+        "help": "Set appArmorProfile.type to RuntimeDefault/Localhost and avoid spc_t or unconfined_t SELinux types.",
+    },
+    "K8S020": {
+        "title": "Workload uses default namespace or shares process namespace",
+        "severity": "warning",
+        "category": "kubernetes",
+        "help": "Deploy workloads into dedicated namespaces instead of 'default' and disable shareProcessNamespace unless required.",
+    },
+    "K8S021": {
+        "title": "RBAC binding grants access to anonymous or unauthenticated subjects",
+        "severity": "error",
+        "category": "kubernetes",
+        "help": "Remove system:anonymous and system:unauthenticated subjects from RoleBindings and ClusterRoleBindings.",
+    },
+    "K8S022": {
+        "title": "Ingress disables HTTPS redirect or allows plaintext HTTP",
+        "severity": "warning",
+        "category": "kubernetes",
+        "help": "Enable ssl-redirect / force-ssl-redirect on Ingress controllers and avoid exposing unredirected HTTP listeners.",
+    },
     "IAC001": {
         "title": "Unrestricted ingress on sensitive or all ports",
         "severity": "error",
@@ -140,6 +200,154 @@ RULES: dict[str, dict[str, str]] = {
         "severity": "error",
         "category": "terraform",
         "help": "Restrict Kubernetes API server public_access_cidrs (or disable public endpoint access) and pin remote git:: Terraform modules with ?ref=<tag-or-sha>.",
+    },
+    "IAC009": {
+        "title": "EC2 instance or Launch Template does not enforce IMDSv2",
+        "severity": "error",
+        "category": "terraform",
+        "help": "Set metadata_options { http_tokens = \"required\" } (or HttpTokens: required in CloudFormation) to require IMDSv2 and mitigate SSRF credential theft.",
+    },
+    "IAC010": {
+        "title": "Public RDS or EBS snapshot shared with all accounts",
+        "severity": "error",
+        "category": "terraform",
+        "help": "Remove public ('all') restore/create-volume permissions from RDS and EBS snapshots.",
+    },
+    "IAC011": {
+        "title": "KMS key missing automatic key rotation",
+        "severity": "warning",
+        "category": "terraform",
+        "help": "Enable automatic key rotation (enable_key_rotation = true / EnableKeyRotation: true / rotation_period) on symmetric KMS keys.",
+    },
+    "IAC012": {
+        "title": "S3 bucket missing Public Access Block configuration",
+        "severity": "error",
+        "category": "terraform",
+        "help": "Attach an aws_s3_bucket_public_access_block (or CloudFormation PublicAccessBlockConfiguration) with all four public-access flags set to true.",
+    },
+    "IAC013": {
+        "title": "S3 bucket missing encryption or versioning disabled",
+        "severity": "warning",
+        "category": "terraform",
+        "help": "Configure server-side encryption (AES256 or aws:kms) and avoid disabling bucket versioning on S3 buckets.",
+    },
+    "IAC014": {
+        "title": "Unencrypted EBS volume or EC2 block device",
+        "severity": "error",
+        "category": "terraform",
+        "help": "Set encrypted = true (or Encrypted: true in CloudFormation) on every EBS volume and EC2 root/data block device.",
+    },
+    "IAC015": {
+        "title": "Subnet auto-assigns public IPs or default Security Group allows traffic",
+        "severity": "warning",
+        "category": "terraform",
+        "help": "Disable map_public_ip_on_launch on subnets and remove all ingress/egress rules from aws_default_security_group.",
+    },
+    "IAC016": {
+        "title": "Database backup retention disabled or deletion protection disabled",
+        "severity": "warning",
+        "category": "terraform",
+        "help": "Set backup_retention_period >= 7 and enable deletion_protection on production RDS instances and clusters.",
+    },
+    "IAC017": {
+        "title": "CloudTrail logging disabled, single-region, or log validation off",
+        "severity": "error",
+        "category": "terraform",
+        "help": "Enable multi-region CloudTrail logging (is_multi_region_trail = true, enable_logging = true) and log file integrity validation (enable_log_file_validation = true).",
+    },
+    "IAC018": {
+        "title": "CloudWatch Log Group, SNS topic, or SQS queue missing KMS encryption",
+        "severity": "warning",
+        "category": "terraform",
+        "help": "Configure kms_key_id / kms_master_key_id to encrypt logs and messaging queues at rest with a customer-managed KMS key.",
+    },
+    "IAC019": {
+        "title": "Lambda Function URL or API Gateway method allows unauthenticated access",
+        "severity": "error",
+        "category": "terraform",
+        "help": "Require AWS_IAM, Cognito, or custom authorizer authentication instead of authorization_type = \"NONE\".",
+    },
+    "IAC020": {
+        "title": "ECR repository allows mutable tags or disables scan-on-push",
+        "severity": "warning",
+        "category": "terraform",
+        "help": "Set image_tag_mutability = \"IMMUTABLE\" and image_scanning_configuration { scan_on_push = true } on ECR repositories.",
+    },
+    "IAC021": {
+        "title": "IAM role trust policy allows wildcard Principal without Condition",
+        "severity": "error",
+        "category": "terraform",
+        "help": "Restrict assume_role_policy Principals to specific AWS accounts, services, or federated OIDC providers with strict Condition keys.",
+    },
+    "IAC022": {
+        "title": "EKS cluster missing control plane logging or secrets KMS encryption",
+        "severity": "warning",
+        "category": "terraform",
+        "help": "Enable enabled_cluster_log_types (audit, api, authenticator) and encryption_config for Kubernetes secrets on EKS clusters.",
+    },
+    "IAC023": {
+        "title": "Terraform remote state backend missing encryption",
+        "severity": "warning",
+        "category": "terraform",
+        "help": "Set encrypt = true in Terraform S3 backend blocks so state files containing sensitive attributes are encrypted at rest.",
+    },
+    "IAC024": {
+        "title": "CloudFront distribution permits plaintext HTTP traffic",
+        "severity": "error",
+        "category": "terraform",
+        "help": "Set viewer_protocol_policy to 'redirect-to-https' or 'https-only' and avoid origin_protocol_policy = 'http-only'.",
+    },
+    "CFN001": {
+        "title": "CloudFormation secret parameter missing NoEcho or has literal default",
+        "severity": "error",
+        "category": "cloudformation",
+        "help": "Set NoEcho: true on secret-like CloudFormation Parameters and remove literal Default credential values.",
+    },
+    "CFN002": {
+        "title": "CloudFormation stateful resource has DeletionPolicy set to Delete",
+        "severity": "warning",
+        "category": "cloudformation",
+        "help": "Set DeletionPolicy: Retain or Snapshot on RDS databases, S3 buckets, DynamoDB tables, and KMS keys.",
+    },
+    "HLM001": {
+        "title": "Helm template renders insecure security setting from values.yaml defaults",
+        "severity": "warning",
+        "category": "helm",
+        "help": "Harden default security values in values.yaml and enforce safe fallbacks in Helm templates/*.yaml.",
+    },
+    "HLM002": {
+        "title": "Kustomize uses unpinned remote resource or plaintext secretGenerator literal",
+        "severity": "error",
+        "category": "kustomize",
+        "help": "Pin remote Kustomize bases/resources with ?ref=<tag-or-sha> and avoid embedding literal secrets in secretGenerator.",
+    },
+    "PQC001": {
+        "title": "Quantum-vulnerable TLS policy (TLS < 1.3 or classical-only cipher policy)",
+        "severity": "info",
+        "category": "pqc",
+        "standards": ["NIST FIPS 203 (ML-KEM)", "CNSA 2.0"],
+        "help": "Upgrade TLS policies to TLS 1.3 minimum with hybrid post-quantum key exchange (e.g. X25519MLKEM768 / AWS ELBSecurityPolicy-TLS13-1-3-PQ-2025-09) per NIST FIPS 203 and CNSA 2.0.",
+    },
+    "PQC002": {
+        "title": "cert-manager Certificate uses classical RSA-2048/ECDSA without PQC migration readiness",
+        "severity": "info",
+        "category": "pqc",
+        "standards": ["NIST FIPS 204 (ML-DSA)", "NIST FIPS 205 (SLH-DSA)", "CNSA 2.0"],
+        "help": "Plan migration from classical RSA-2048/ECDSA P-256 certificates to CNSA 2.0 / NIST FIPS 204 (ML-DSA) or FIPS 205 (SLH-DSA) and track readiness via metadata annotations.",
+    },
+    "PQC003": {
+        "title": "Cloud KMS asymmetric RSA-2048 or P-256 key requires PQC / CNSA 2.0 upgrade plan",
+        "severity": "warning",
+        "category": "pqc",
+        "standards": ["NIST FIPS 203 (ML-KEM)", "NIST FIPS 204 (ML-DSA)", "CNSA 2.0"],
+        "help": "RSA-2048 and NIST P-256 asymmetric KMS keys do not meet CNSA 2.0 / post-quantum guidance; upgrade to RSA-3072+/P-384 interim or ML-DSA/ML-KEM key specs where supported.",
+    },
+    "PQC004": {
+        "title": "Classical-only TLS key exchange curve or RSA-2048 private key in IaC",
+        "severity": "info",
+        "category": "pqc",
+        "standards": ["NIST FIPS 203 (ML-KEM)", "NIST FIPS 204 (ML-DSA)", "CNSA 2.0"],
+        "help": "Enable hybrid ML-KEM curves (X25519MLKEM768) on Ingress/Gateway TLS configurations and avoid generating new classical RSA-2048/P-256 keys without PQC migration planning.",
     },
     "DCK001": {
         "title": "Container runs as root or missing non-root USER",
@@ -205,6 +413,24 @@ RULES: dict[str, dict[str, str]] = {
 
 
 @dataclass(frozen=True)
+class FixSuggestion:
+    """Deterministic line-range replacement used for --fix diffs and SARIF 2.1.0 fixes."""
+
+    description: str
+    start_line: int
+    end_line: int
+    replacement: str
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "description": self.description,
+            "start_line": self.start_line,
+            "end_line": self.end_line,
+            "replacement": self.replacement,
+        }
+
+
+@dataclass(frozen=True)
 class Finding:
     rule_id: str
     severity: str
@@ -213,6 +439,7 @@ class Finding:
     line: int | None = None
     resource: str | None = None
     remediation: str | None = None
+    fix: FixSuggestion | None = None
 
     def fingerprint(self) -> str:
         raw = f"{self.rule_id}|{self.path}|{self.resource or ''}|{self.message}"
@@ -230,9 +457,14 @@ class Finding:
             d["line"] = self.line
         if self.resource:
             d["resource"] = self.resource
-        rem = self.remediation or RULES.get(self.rule_id, {}).get("help")
+        meta = RULES.get(self.rule_id, {})
+        rem = self.remediation or meta.get("help")
         if rem:
             d["remediation"] = rem
+        if meta.get("standards"):
+            d["standards"] = list(meta["standards"])
+        if self.fix is not None:
+            d["fix"] = self.fix.to_dict()
         return d
 
 
@@ -267,7 +499,6 @@ def parse_inline_ignores(text: str) -> dict[int, set[str]]:
         if not tokens:
             continue
         s = set(tokens)
-        # Apply to both the comment line itself and the immediately following line
         ignored.setdefault(idx, set()).update(s)
         ignored.setdefault(idx + 1, set()).update(s)
     return ignored

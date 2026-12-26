@@ -78,11 +78,15 @@ resource "aws_lb_listener" "https" {
   load_balancer_arn = aws_lb.main.arn
   port              = 443
   protocol          = "HTTPS"
-  ssl_policy        = "ELBSecurityPolicy-TLS13-1-2-2021-06"
+  ssl_policy        = "ELBSecurityPolicy-TLS13-1-3-2021-06"
 }
 
 resource "aws_eks_cluster" "prod" {
-  name = "prod-cluster"
+  name                      = "prod-cluster"
+  enabled_cluster_log_types = ["api", "audit", "authenticator"]
+  encryption_config {
+    resources = ["secrets"]
+  }
   vpc_config {
     endpoint_public_access  = true
     endpoint_private_access = true

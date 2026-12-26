@@ -553,6 +553,16 @@ class _YamlDocParser:
                     d.set_with_line(key, self._parse_block(nxt[1], depth + 1), lineno)
             elif val_str in ("|", "|-", "|+", ">", ">-", ">+"):
                 d.set_with_line(key, self._consume_block_scalar(val_str, map_indent), lineno)
+            elif val_str.startswith("!") and val_str.split()[-1] in ("|", "|-", "|+", ">", ">-", ">+"):
+                style = val_str.split()[-1]
+                d.set_with_line(key, self._consume_block_scalar(style, map_indent), lineno)
+            elif val_str.startswith("!") and " " not in val_str:
+                self.idx += 1
+                nxt = self._peek()
+                if nxt is not None and nxt[1] > map_indent:
+                    d.set_with_line(key, {val_str: self._parse_block(nxt[1], depth + 1)}, lineno)
+                else:
+                    d.set_with_line(key, val_str, lineno)
             elif val_str.startswith("{") or val_str.startswith("["):
                 d.set_with_line(key, self._consume_flow(val_str, lineno), lineno)
             else:
