@@ -1,3 +1,10 @@
+> **Consolidated into flagship [`remmapai/remmap`](https://github.com/remmapai/remmap) (`v0.10.0+`).**
+>
+> All rules and capabilities from `remmap-k8s-iac-audit` (K8S000-K8S022, IAC001-IAC024, CFN001-CFN002, HLM001-HLM002, PQC001-PQC004, 55 rules; container checks in CTR001-CTR024) now live in the unified modular flagship CLI (`pip install remmap` / `uvx remmap`) under `remmap k8s <path>` (module: `infra`).
+> This standalone repository is archived for historical reference. Please open issues and pull requests in [`remmapai/remmap`](https://github.com/remmapai/remmap).
+
+---
+
 # remmap-k8s-iac-audit
 
 Offline, zero-dependency security & Post-Quantum Cryptography (PQC) readiness auditor for **Kubernetes manifests**, **Helm charts (`values.yaml` + `templates/*.yaml`)**, **Kustomize overlays**, **Terraform HCL & Plan JSON**, **AWS CloudFormation**, **Dockerfiles**, and **Docker Compose** with **auto-fix diffs (`--fix`)**, **PR diff mode (`--changed-since`)**, **SARIF 2.1.0 with actionable fixes**, a **GitHub Action**, and an offline read-only **stdio MCP server**.
